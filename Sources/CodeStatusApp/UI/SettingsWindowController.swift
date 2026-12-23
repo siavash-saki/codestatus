@@ -21,6 +21,7 @@ final class SettingsModel {
         static let keepAwakeBatteryFloor = "co.codestatus.keepAwakeBatteryFloor"
         static let usageEnabled = "co.codestatus.usageEnabled"
         static let sortTurns = "co.codestatus.sortTurns"
+        static let sortCodexTurns = "co.codestatus.sortCodexTurns"
         static let announceFinished = "co.codestatus.announceFinished"
     }
 
@@ -33,6 +34,8 @@ final class SettingsModel {
     /// user. The only feature that sends conversation text anywhere, so it has a
     /// switch, and the switch works at the hook; see `RuntimePaths.sortTurnsFlag`.
     var sortTurns: Bool { didSet { persist() } }
+    /// The same for Codex. Off until asked for: it shows Claude a ChatGPT chat.
+    var sortCodexTurns: Bool { didSet { persist() } }
     var launchAtLogin: Bool
 
     /// Off by default. It changes how the machine behaves rather than how the app
@@ -63,6 +66,7 @@ final class SettingsModel {
             Key.keepAwakeBatteryFloor: WakeLockPolicy.defaultBatteryFloor,
             Key.usageEnabled: true,
             Key.sortTurns: true,
+            Key.sortCodexTurns: false,
             Key.announceFinished: false,
         ])
         soundEnabled = defaults.bool(forKey: Key.soundEnabled)
@@ -75,6 +79,7 @@ final class SettingsModel {
         keepAwakeBatteryFloor = defaults.integer(forKey: Key.keepAwakeBatteryFloor)
         usageEnabled = defaults.bool(forKey: Key.usageEnabled)
         sortTurns = defaults.bool(forKey: Key.sortTurns)
+        sortCodexTurns = defaults.bool(forKey: Key.sortCodexTurns)
         announceFinished = defaults.bool(forKey: Key.announceFinished)
         launchAtLogin = LoginItem.isEnabled
     }
@@ -89,6 +94,7 @@ final class SettingsModel {
         defaults.set(keepAwakeBatteryFloor, forKey: Key.keepAwakeBatteryFloor)
         defaults.set(usageEnabled, forKey: Key.usageEnabled)
         defaults.set(sortTurns, forKey: Key.sortTurns)
+        defaults.set(sortCodexTurns, forKey: Key.sortCodexTurns)
         defaults.set(announceFinished, forKey: Key.announceFinished)
         onChange?()
     }
@@ -158,6 +164,12 @@ struct SettingsView: View {
                 Text("When Claude Code stops, Claude Haiku reads the end of its last message "
                     + "to see whether it is stuck without you. This uses your own Claude "
                     + "account and a little of its quota. Nothing is stored.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Also for ChatGPT (Codex) chats", isOn: $model.sortCodexTurns)
+                    .disabled(!model.sortTurns)
+                Text("Sends the end of the last message in those chats to Claude, in the same way. "
+                    + "While this is off, a ChatGPT chat that stopped only says “Free”.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

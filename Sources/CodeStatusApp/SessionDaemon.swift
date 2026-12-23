@@ -82,6 +82,24 @@ final class SessionDaemon {
     private lazy var turnReader = TurnReader(paths: paths)
     private var catchUpTask: Task<Void, Never>?
 
+    private lazy var codexReader = CodexChatReader(home: paths.home)
+    private var codexTask: Task<Void, Never>?
+    /// Each Codex chat as we last saw it, which is what tells news from old news.
+    private var codexSeen: [SessionID: CodexChat] = [:]
+    /// Chats whose first look is still being worked out.
+    private var codexArriving: Set<SessionID> = []
+
+    /// Whether Claude may read how a Codex turn ended. Separate from the switch
+    /// for Claude Code because it hands one company's chat to another.
+    var sortsCodexTurns = false {
+        didSet {
+            guard sortsCodexTurns != oldValue else { return }
+            // Forgotten, so the next look judges each of them by the new rule.
+            for id in codexSeen.keys { handle(registry.remove(id)) }
+            codexSeen = [:]
+        }
+    }
+
     /// Reads the names the agents give their own sessions. Lazy because it
     /// needs `paths`, which is not available until `init` has run.
     private lazy var titleReader = SessionTitleReader(home: paths.home)
@@ -128,6 +146,7 @@ final class SessionDaemon {
         startProcessWatcher()
         startTimers()
         observePower()
+        followCodex()
 
         // A restart is indistinguishable from a wake: we missed events either
         // way, so we reconcile rather than trusting what we restored.
@@ -140,6 +159,7 @@ final class SessionDaemon {
         tickTimer?.invalidate()
         heartbeatTimer = nil
         tickTimer = nil
+        codexTask?.cancel()
         for (center, token) in powerObservers { center.removeObserver(token) }
         powerObservers.removeAll()
         processWatcher?.stop()
@@ -229,6 +249,9 @@ final class SessionDaemon {
             handle(registry.removeSession(for: event))
             return
         }
+        // The chat's own file says the same within seconds, with the closing words.
+        if event.source == .hook, event.provider == .codex, event.kind == .stop,
+           let id = event.providerSessionID, codexSeen[.provider(.codex, id)] != nil { return }
         let results = registry.ingest(event)
         // A hook event is the session telling us it is alive. Honouring a
         // dismissal past that point would mean hiding a working session, which
@@ -250,9 +273,11 @@ final class SessionDaemon {
     private func readTurn(endedBy stop: AgentEvent, tail: String) {
         // Not accepted means a newer event got here first and the turn is moot.
         guard registry.all.contains(where: { $0.pendingVerdict == stop.id }) else { return }
-        let program = stop.pid.flatMap { ProcessInspector().snapshot(pid: $0)?.executablePath }
+        // Only a Claude Code session's own program can be asked in its place.
+        let program = stop.provider == .claudeCode
+            ? stop.pid.flatMap { ProcessInspector().snapshot(pid: $0)?.executablePath } : nil
         Task { [weak self, turnReader] in
-            let verdict = await turnReader.read(
+            let verdict = tail.isEmpty ? .unread : await turnReader.read(
                 tail: tail, pendingWork: stop.pendingWork, fallback: program
             )
             self?.apply(AgentEvent(
@@ -298,7 +323,7 @@ final class SessionDaemon {
         var outcome: TurnOutcome?
         if open.status == .idle, let text = last?.text,
            FileManager.default.fileExists(atPath: paths.sortTurnsFlag.path) {
-            let running = ProcessInspector().backgroundCommands(of: open.pid)
+            let running = open.pid.map { ProcessInspector().backgroundCommands(of: $0) } ?? 0
             let verdict = await turnReader.read(
                 tail: String(text.suffix(TurnVerdict.maxTailCharacters)), pendingWork: running, fallback: nil
             )
@@ -308,6 +333,87 @@ final class SessionDaemon {
             if outcome == .stalled { outcome = .unread }
         }
         handle(registry.fillIn(open, outcome: outcome, since: last?.at ?? Date()))
+    }
+
+    // MARK: - Codex chats
+
+    /// Looks at the user's Codex chats every few seconds. Each look costs a few
+    /// milliseconds, off the main thread.
+    private func followCodex() {
+        codexTask = Task { [weak self, codexReader] in
+            while !Task.isCancelled {
+                let holders = await Task.detached(priority: .utility) {
+                    ProcessInspector().openCodexChats()
+                }.value
+                let chats = await codexReader.chats(holders: holders)
+                self?.update(codexChats: chats)
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func update(codexChats chats: [CodexChat]) {
+        let current = Set(chats.map(\.sessionID))
+        for id in codexSeen.keys where !current.contains(id) {
+            codexSeen[id] = nil
+            handle(registry.remove(id))
+        }
+        for chat in chats { follow(chat) }
+    }
+
+    private func follow(_ chat: CodexChat) {
+        let id = chat.sessionID
+        // Not noted as seen either, so whatever is new is still new next time.
+        guard !codexArriving.contains(id) else { return }
+        let before = codexSeen.updateValue(chat, forKey: id)
+        let event = before.flatMap { chat.event(since: $0, sorting: sortsCodexTurns) }
+
+        if dismissed.contains(id) {
+            guard event != nil else { return }
+            dismissed.remove(id)
+        }
+        // Restored from the last run, or first heard of through a hook: either
+        // way the file knows better.
+        if before == nil { _ = registry.remove(id) }
+        if registry.lacksState(id) {
+            codexArriving.insert(id)
+            Task { [weak self] in
+                await self?.fillIn(chat)
+                self?.codexArriving.remove(id)
+            }
+            return
+        }
+        // Another window's Codex took the chat over.
+        if let pid = chat.pid, var session = registry[id], session.pid != pid {
+            session.pid = pid
+            session.processStartTime = nil
+            registry.update(session)
+            enrich(pid: pid)
+        }
+        if let event { apply(event) }
+    }
+
+    private func fillIn(_ chat: CodexChat) async {
+        var outcome: TurnOutcome?
+        switch chat.phase {
+        case .ended(let words) where sortsCodexTurns:
+            var verdict = TurnVerdict.unread
+            if let words, !words.isEmpty {
+                verdict = await turnReader.read(
+                    tail: String(words.suffix(TurnVerdict.maxTailCharacters)), pendingWork: 0, fallback: nil
+                )
+            }
+            outcome = TurnOutcome(verdict: verdict, pendingWork: 0)
+        case .cut:
+            outcome = .stalled
+        default:
+            break
+        }
+        // Gone from Codex, or the switch was flipped, while we were asking.
+        guard codexSeen[chat.sessionID] != nil else { return }
+        let results = registry.fillIn(chat.asOpenSession, outcome: outcome, since: chat.at)
+        _ = refreshTitles()
+        handle(results)
     }
 
     /// Notes that a provider's hooks are demonstrably running.

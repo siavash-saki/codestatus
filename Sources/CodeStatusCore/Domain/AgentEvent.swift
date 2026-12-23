@@ -87,7 +87,10 @@ public enum NotificationType: String, Codable, Sendable {
 /// Not exhaustive by construction: an MCP server can mark its own tools with
 /// `anthropic/requiresUserInteraction`, and those names cannot be known here.
 /// They keep landing on approval, which stays true enough — blocked is blocked.
-public let toolsThatAskTheUser: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
+public let toolsThatAskTheUser: Set<String> = ["AskUserQuestion", "ExitPlanMode", codexQuestionTool]
+
+/// Codex's name for the same thing.
+public let codexQuestionTool = "request_user_input"
 
 /// A single piece of evidence about a session, already stripped of content.
 ///

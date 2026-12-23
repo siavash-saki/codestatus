@@ -338,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Last, so the re-evaluation it triggers sees the other two already set.
         wakeLock.isEnabled = settings.keepAwakeEnabled
         usage.isEnabled = settings.usageEnabled
+        daemon.sortsCodexTurns = settings.sortTurns && settings.sortCodexTurns
 
         let flag = RuntimePaths().sortTurnsFlag
         if settings.sortTurns {

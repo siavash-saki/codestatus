@@ -1,7 +1,8 @@
 import Foundation
 
-/// A session Claude Code says is open, as `claude agents --json` prints it: the
-/// listing it documents for reading session state from outside.
+/// A session its agent says is open. For Claude Code that is `claude agents --json`,
+/// the listing it documents for reading session state from outside; for Codex, a
+/// ``CodexChat``.
 ///
 /// Hooks only speak when something happens. A session that finished before this
 /// app started will say nothing until somebody types in it, and it is exactly the
@@ -10,10 +11,12 @@ public struct OpenSession: Sendable, Equatable {
     public enum Status: Sendable, Equatable { case busy, idle, needsApproval, needsAnswer }
 
     public let id: String
-    public let pid: pid_t
+    public var provider: AgentProvider = .claudeCode
+    public let pid: pid_t?
     public let status: Status
     public let name: String?
     public let folder: String?
+    public var host: HostApplication = .unknown
 
     public static func parse(_ data: Data) -> [OpenSession] {
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }

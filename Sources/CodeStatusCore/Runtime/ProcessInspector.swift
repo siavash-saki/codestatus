@@ -518,7 +518,28 @@ public struct ProcessInspector: Sendable {
         return (services, CodexClientConnections.clientPIDs(services: services, sockets: sockets))
     }
 
-    private func unixSocketConnections(of pid: pid_t) -> [UnixSocketConnection] {
+    /// Which running Codex has which of its chat files open, by path. Nil when
+    /// no Codex is running at all.
+    public func openCodexChats() -> [String: pid_t]? {
+        let codex = snapshotAll().filter { AgentIdentification.isCodexExecutable($0.executablePath) }
+        guard !codex.isEmpty else { return nil }
+        var holders: [String: pid_t] = [:]
+        for process in codex {
+            for fd in descriptors(of: process.pid) where fd.proc_fdtype == PROX_FDTYPE_VNODE {
+                var info = vnode_fdinfowithpath()
+                let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+                guard proc_pidfdinfo(process.pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size
+                else { continue }
+                let path = withUnsafeBytes(of: &info.pvip.vip_path) {
+                    String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
+                }
+                if path.hasSuffix(".jsonl"), path.contains("/sessions/") { holders[path] = process.pid }
+            }
+        }
+        return holders
+    }
+
+    private func descriptors(of pid: pid_t) -> [proc_fdinfo] {
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard needed > 0 else { return [] }
         let stride = MemoryLayout<proc_fdinfo>.stride
@@ -529,9 +550,12 @@ public struct ProcessInspector: Sendable {
         let bytes = descriptors.withUnsafeMutableBytes {
             proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
         }
-        guard bytes > 0 else { return [] }
+        return bytes > 0 ? Array(descriptors.prefix(Int(bytes) / stride)) : []
+    }
+
+    private func unixSocketConnections(of pid: pid_t) -> [UnixSocketConnection] {
         var connections: [UnixSocketConnection] = []
-        for fd in descriptors.prefix(Int(bytes) / stride) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
+        for fd in descriptors(of: pid) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
             var info = socket_fdinfo()
             let size = MemoryLayout<socket_fdinfo>.size
             guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, Int32(size)) == size,

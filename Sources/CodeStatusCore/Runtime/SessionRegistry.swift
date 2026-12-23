@@ -235,12 +235,12 @@ public struct SessionRegistry: Sendable {
         return .sessionAdded(id)
     }
 
-    /// Whether Claude Code's own list knows something about this session we do not.
+    /// Whether the agent's own list knows something about this session we do not.
     public func lacksState(_ id: SessionID) -> Bool {
         sessions[id].map { $0.state == .reconnecting } ?? true
     }
 
-    /// Fills in a session from Claude Code's own list of what is open.
+    /// Fills in a session from the agent's own list of what is open.
     ///
     /// Never overrides a session the hooks have spoken for: they are newer. And
     /// never a transition, so catching up on a dozen old sessions at launch does
@@ -248,16 +248,21 @@ public struct SessionRegistry: Sendable {
     public mutating func fillIn(
         _ open: OpenSession, outcome: TurnOutcome?, since: Date
     ) -> [RegistryEvent] {
-        let id = SessionID.provider(.claudeCode, open.id)
+        let id = SessionID.provider(open.provider, open.id)
         guard lacksState(id) else { return [] }
 
         let isNew = sessions[id] == nil
         var session = sessions[id] ?? AgentSession(
-            id: id, provider: .claudeCode, now: since, sourceAdapter: "claudeCodeList"
+            id: id, provider: open.provider, now: since, sourceAdapter: "\(open.provider.rawValue)List"
         )
         session.providerSessionID = open.id
-        session.pid = open.pid
+        if let pid = open.pid { session.pid = pid }
         session.cwd = session.cwd ?? open.folder
+        if session.hostApplication == .unknown, open.host != .unknown {
+            session.hostApplication = open.host
+            session.hostBundleIdentifier = open.host.bundleIdentifier
+            session.controlTarget.hostApplication = open.host
+        }
         session.sessionTitle = session.sessionTitle ?? open.name
         session.capabilities.formUnion([.canOpen, .canIdentifyExactConversation])
         // The agent itself reported it, which is what the counters ask for.

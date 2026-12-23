@@ -53,11 +53,12 @@ actor TurnReader {
         return verdict
     }
 
-    /// What Claude Code itself says is open right now, without our own calls.
+    /// What Claude Code itself says is open right now, without our own calls, or
+    /// those of another copy of this app.
     func openSessions(fallback: String?) async -> [OpenSession] {
         guard let program = locate(fallback: fallback),
               let data = await launch(program, ["agents", "--json"], input: "") else { return [] }
-        return OpenSession.parse(data).filter { $0.folder != workingDirectory.path }
+        return OpenSession.parse(data).filter { $0.folder?.hasSuffix("/CodeStatus/turns") != true }
     }
 
     private func launch(_ program: String, _ arguments: [String], input: String) async -> Data? {

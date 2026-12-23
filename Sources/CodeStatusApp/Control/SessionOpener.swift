@@ -24,6 +24,7 @@ final class SessionOpener {
     private let logger = Logger(subsystem: "co.codestatus", category: "opener")
 
     func open(_ session: AgentSession) {
+        if session.provider == .codex, openCodexChat(session) { return }
         switch session.hostApplication {
         case .terminal:
             openTerminal(session)
@@ -121,11 +122,33 @@ final class SessionOpener {
               // Where the extension started it, which is the folder its window has
               // open. The session's own folder follows every `cd`, and opening one
               // of those would put up a new window.
-              let folder = inspector.workingDirectory(of: pid),
-              let editor = NSWorkspace.shared.urlForApplication(
-                withBundleIdentifier: HostApplication.vsCode.bundleIdentifier ?? "")
+              let folder = inspector.workingDirectory(of: pid)
         else { return false }
+        return openInEditor(folder: folder, link: link)
+    }
 
+    /// Brings up the exact Codex chat, in the ChatGPT extension or the ChatGPT
+    /// app. Neither link is documented; both are what those two use themselves,
+    /// and at worst the app comes forward without the chat.
+    private func openCodexChat(_ session: AgentSession) -> Bool {
+        // One in a terminal is reached through its terminal.
+        guard session.tty == nil, let id = session.providerSessionID.flatMap(UUID.init(uuidString:))
+        else { return false }
+        let chat = id.uuidString.lowercased()
+        if session.hostApplication == .vsCode {
+            guard let folder = session.cwd, let link = URL(string: "vscode://openai.chatgpt/local/\(chat)")
+            else { return false }
+            return openInEditor(folder: folder, link: link)
+        }
+        guard session.hostApplication == .unknown, let link = URL(string: "codex://threads/\(chat)")
+        else { return false }
+        return NSWorkspace.shared.open(link)
+    }
+
+    private func openInEditor(folder: String, link: URL) -> Bool {
+        guard let editor = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: HostApplication.vsCode.bundleIdentifier ?? ""
+        ) else { return false }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.open(

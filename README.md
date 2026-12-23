@@ -36,6 +36,11 @@ all the hard parts. For the macOS app, it differs in these ways:
 - **Clicking opens the exact chat** for Claude Code sessions in the VS Code extension, from the
   list and from an alert.
 - **Sessions that were already open are listed too**, not only those that do something new.
+- **ChatGPT's coding chats (Codex) are listed without any setup**: those in the ChatGPT extension
+  for VS Code, in the ChatGPT app, and in a terminal. The original shows them only after you approve
+  its hooks inside Codex. Here the app follows the files Codex keeps in `~/.codex/sessions`, which
+  say when a turn starts, asks, and ends. Ordinary ChatGPT chats live on OpenAI's servers and are
+  not covered, and a command waiting for your approval still needs the hooks to be seen.
 - **Waking the Mac keeps the list.** Sessions waiting for you stay marked as waiting.
 - **It never updates itself** and does not take over Claude Code's status line.
 
@@ -44,12 +49,14 @@ agent's final message to the app over a local socket, and the app asks Claude th
 program on your Mac, signed in as you. That text is never written to disk by CodeStatus and goes
 nowhere else. For sessions that were already open when the app starts, it reads that last message
 from their transcript instead. Settings › Finished turns switches it off, and then the hook does not read it at
-all. Where the text below says that no conversation text is read, that is the original's promise.
+all. Codex chats are sorted the same way only if you switch that on there, because it shows Claude
+the end of a ChatGPT conversation; until then a stopped one just says *Free*. Where the text below
+says that no conversation text is read, that is the original's promise.
 
 Build it for your own Mac (needs only Apple's command line tools):
 
 ```sh
-NATIVE_ONLY=1 VERSION=0.7.0 scripts/build-app.sh --sign   # makes dist/CodeStatus.app
+NATIVE_ONLY=1 VERSION=0.8.0 scripts/build-app.sh --sign   # makes dist/CodeStatus.app
 ```
 
 ## What it is
