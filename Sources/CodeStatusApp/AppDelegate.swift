@@ -38,7 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         observeSecondLaunches()
         installHookBinaryIfNeeded()
-        installStatusLineIfNeeded()
 
         opener = SessionOpener()
         notifications = NotificationCoordinator(
@@ -47,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         daemon = SessionDaemon(model: model, notifications: notifications)
+        notifications.onOpen = { [weak self] id in
+            guard let self, let session = daemon.session(withID: id) else { return }
+            open(session)
+        }
         usage = UsageCoordinator()
         // Reads the same projection every other surface reads, rather than
         // keeping its own view of what is running.
@@ -264,7 +267,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settingsWindow = SettingsWindowController(
             model: settings,
-            updates: updates,
             wakeLock: wakeLock,
             onOpenSetup: { [weak self] in self?.onboarding.reopen() },
             onRepairHooks: { [weak self] in self?.repairHooks() },
@@ -336,32 +338,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Last, so the re-evaluation it triggers sees the other two already set.
         wakeLock.isEnabled = settings.keepAwakeEnabled
         usage.isEnabled = settings.usageEnabled
-    }
 
-    /// Claims Claude Code's status line, which is the only channel that carries
-    /// plan quota.
-    ///
-    /// Separate from the hook installers because the slot holds one command
-    /// rather than a list: an existing status line is wrapped, never replaced.
-    private func installStatusLineIfNeeded() {
-        let paths = RuntimePaths()
-        let installer = StatusLineInstaller(
-            settingsURL: ClaudeHookInstaller.settingsURL(home: paths.home),
-            hookBinary: paths.hookBinary
-        )
-        do {
-            switch try installer.install() {
-            case .installed:
-                logger.info("claimed the Claude Code status line")
-            case .wrapped(let previous):
-                logger.info("wrapped an existing status line: \(previous, privacy: .public)")
-            case .refreshed:
-                logger.info("refreshed the status line entry")
-            case .alreadyInstalled:
-                break
-            }
-        } catch {
-            logger.error("status line install failed: \(error.localizedDescription, privacy: .public)")
+        let flag = RuntimePaths().sortTurnsFlag
+        if settings.sortTurns {
+            try? RuntimePaths().createDirectories()
+            FileManager.default.createFile(
+                atPath: flag.path, contents: Data(), attributes: [.posixPermissions: 0o600]
+            )
+        } else {
+            try? FileManager.default.removeItem(at: flag)
         }
     }
 

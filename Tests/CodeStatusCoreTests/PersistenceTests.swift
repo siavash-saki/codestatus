@@ -226,6 +226,8 @@ struct StatePersistenceTests {
     /// to the session model fails here until someone has made the same judgement
     /// about it — which is what stops content from ever reaching disk by accident.
     static let reviewedSessionFields: Set<String> = [
+        // An outcome label and an event id; neither can hold what was said.
+        "turnOutcome", "pendingVerdict",
         "id", "provider", "providerSessionID", "providerTurnID",
         "state", "previousState", "stateConfidence", "stateChangedAt",
         "startedAt", "lastEventAt",

@@ -80,8 +80,8 @@ final class MenuBarController {
         guard let button = statusItem.button else { return }
 
         let groups: [(StateBucket, Int)] = [
-            (.free, model.free), (.busy, model.busy),
-            (.needsYou, model.needsYou), (.indeterminate, model.indeterminate),
+            (.needsYou, model.needsYou), (.busy, model.busy),
+            (.free, model.free), (.indeterminate, model.indeterminate),
         ].filter { $0.1 > 0 }
 
         // Deliberately not badged in the bar itself: an icon beside the counts
@@ -168,7 +168,10 @@ final class MenuBarController {
                 settings: settings,
                 wakeLock: wakeLock,
                 usage: usage,
-                onOpen: { [weak self] in self?.onOpenSession?($0) },
+                onOpen: { [weak self] in
+                    self?.popover.performClose(nil)
+                    self?.onOpenSession?($0)
+                },
                 onDismiss: { [weak self] in self?.onDismissSession?($0) },
                 onRefresh: { [weak self] in self?.onRefresh?() },
                 // These all close the popover first: each opens a window that

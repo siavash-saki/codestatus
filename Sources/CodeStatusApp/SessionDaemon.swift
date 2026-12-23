@@ -79,6 +79,8 @@ final class SessionDaemon {
 
     private var ticksSinceReap = 0
 
+    private lazy var turnReader = TurnReader(paths: paths)
+
     /// Reads the names the agents give their own sessions. Lazy because it
     /// needs `paths`, which is not available until `init` has run.
     private lazy var titleReader = SessionTitleReader(home: paths.home)
@@ -239,6 +241,31 @@ final class SessionDaemon {
             }
         }
         handle(results)
+        if event.kind == .stop, let tail = event.turnTail { readTurn(endedBy: event, tail: tail) }
+    }
+
+    /// Works out what a finished turn means, and feeds the answer back in as an
+    /// event of its own, so it passes through the same single choke point.
+    private func readTurn(endedBy stop: AgentEvent, tail: String) {
+        // Not accepted means a newer event got here first and the turn is moot.
+        guard registry.all.contains(where: { $0.pendingVerdict == stop.id }) else { return }
+        let program = stop.pid.flatMap { ProcessInspector().snapshot(pid: $0)?.executablePath }
+        Task { [weak self, turnReader] in
+            let verdict = await turnReader.read(
+                tail: tail, pendingWork: stop.pendingWork, fallback: program
+            )
+            self?.apply(AgentEvent(
+                id: EventID("verdict-\(stop.id.rawValue)"),
+                provider: stop.provider,
+                kind: .turnVerdict,
+                source: .reconciliation,
+                timestamp: Date(),
+                providerSessionID: stop.providerSessionID,
+                pendingWork: stop.pendingWork,
+                verdict: verdict,
+                verdictFor: stop.id
+            ))
+        }
     }
 
     /// Notes that a provider's hooks are demonstrably running.
@@ -333,6 +360,8 @@ final class SessionDaemon {
     }
 
     private func adopt(_ process: AgentProcess) {
+        // The `claude` we start to read a turn is ours, not the user's.
+        guard !process.ancestorPIDs.contains(getpid()) else { return }
         if process.provider == .codex, let cwd = process.workingDirectory,
            CodexMemoryWorkspace.contains(cwd) { return }
         // Identity is (provider, pid, start time), so this suppresses the exact
@@ -412,6 +441,14 @@ final class SessionDaemon {
         handle(registry.enrichProcess(snapshot))
         for var session in registry.all where session.pid == pid && session.state.isActive {
             if session.cwd == nil { session.cwd = inspector.workingDirectory(of: pid) }
+            // The editor extension sets no TERM_PROGRAM, so its sessions would
+            // have no host and "Open" would show a folder in the Finder.
+            if session.hostApplication == .unknown,
+               snapshot.executablePath?.contains("/.vscode/extensions/") == true {
+                session.hostApplication = .vsCode
+                session.hostBundleIdentifier = HostApplication.vsCode.bundleIdentifier
+                session.controlTarget.hostApplication = .vsCode
+            }
             if let cwd = session.cwd {
                 let root = Self.gitRoot(for: cwd)
                 session.gitRoot = root

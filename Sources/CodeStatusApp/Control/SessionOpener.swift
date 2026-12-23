@@ -28,7 +28,9 @@ final class SessionOpener {
         case .terminal:
             openTerminal(session)
         case .vsCode:
-            openEditor(session, bundleIdentifier: HostApplication.vsCode.bundleIdentifier)
+            if !openEditorChat(session) {
+                openEditor(session, bundleIdentifier: HostApplication.vsCode.bundleIdentifier)
+            }
         case .iTerm, .ghostty, .warp:
             // Recognised hosts we can raise but cannot address a tab in yet.
             activate(bundleIdentifier: session.hostApplication.bundleIdentifier)
@@ -101,6 +103,43 @@ final class SessionOpener {
     }
 
     // MARK: - Editors
+
+    /// Brings up the exact chat, through the link the Claude extension documents:
+    /// `vscode://anthropic.claude-code/open?session=<id>`. It shows the tab if the
+    /// chat is already open, and reopens the chat if not.
+    ///
+    /// Only for chats the extension itself runs. A `claude` typed into VS Code's
+    /// terminal has the same host, and the link would resume it a second time.
+    private func openEditorChat(_ session: AgentSession) -> Bool {
+        guard session.provider == .claudeCode, let pid = session.pid,
+              let id = session.providerSessionID.flatMap(UUID.init(uuidString:)),
+              let link = URL(string: "vscode://anthropic.claude-code/open?session=\(id.uuidString.lowercased())")
+        else { return false }
+        let inspector = ProcessInspector()
+        guard inspector.snapshot(pid: pid)?.executablePath?
+                .contains("/.vscode/extensions/anthropic.claude-code-") == true,
+              // Where the extension started it, which is the folder its window has
+              // open. The session's own folder follows every `cd`, and opening one
+              // of those would put up a new window.
+              let folder = inspector.workingDirectory(of: pid),
+              let editor = NSWorkspace.shared.urlForApplication(
+                withBundleIdentifier: HostApplication.vsCode.bundleIdentifier ?? "")
+        else { return false }
+
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open(
+            [URL(fileURLWithPath: folder)], withApplicationAt: editor, configuration: configuration
+        ) { [logger] _, error in
+            if let error {
+                logger.error("open failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            // The link goes to whichever window has focus, so that one first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { NSWorkspace.shared.open(link) }
+        }
+        return true
+    }
 
     private func openEditor(_ session: AgentSession, bundleIdentifier: String?) {
         // Open the folder so the right window comes forward. We deliberately do

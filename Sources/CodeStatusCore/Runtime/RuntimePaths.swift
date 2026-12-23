@@ -29,6 +29,9 @@ public struct RuntimePaths: Sendable {
     /// Points at the live socket, so the hook never needs the path compiled in
     /// and the daemon can relocate it without touching any agent's config.
     public var socketPointer: URL { run.appendingPathComponent("socket-path") }
+    /// Present while turn sorting is on. The hook reads the end of a turn only
+    /// when it finds this file, so switching the feature off stops it at the source.
+    public var sortTurnsFlag: URL { run.appendingPathComponent("sort-turns") }
     public var hookBinary: URL { bin.appendingPathComponent("codestatus-hook") }
     public var sessionsSnapshot: URL { state.appendingPathComponent("sessions.json") }
 

@@ -448,7 +448,8 @@ private struct SessionRow: View {
                 HStack(spacing: 4) {
                     Text(session.provider.displayName)
                     Text("·")
-                    Text(session.state.label)
+                    Text(session.statusLabel)
+                        .layoutPriority(1)
                     // Shown for free sessions too: how long one has been idle is
                     // how you spot the session you finished with an hour ago and
                     // forgot to close. The states without a duration are the ones
@@ -480,13 +481,14 @@ private struct SessionRow: View {
         .padding(.vertical, 7)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
+        .onTapGesture { onOpen?(session) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             [
                 session.primaryLabel,
                 session.secondaryLabel,
                 session.provider.displayName,
-                session.state.label,
+                session.statusLabel,
             ].compactMap { $0 }.joined(separator: ", ")
         )
     }

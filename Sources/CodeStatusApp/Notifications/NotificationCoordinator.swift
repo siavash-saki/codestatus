@@ -30,6 +30,9 @@ public final class NotificationCoordinator {
         /// Only make noise when the user is not already in the host app.
         public var onlyWhenHostUnfocused = true
         public var notificationsEnabled = true
+        /// Off: a session that is simply done waits in the list. The point of
+        /// sorting turns is that an alert means somebody is stuck.
+        public var announceFinished = false
         /// Set by the "mute for a while" action; nil means not muted.
         public var mutedUntil: Date?
 
@@ -42,6 +45,9 @@ public final class NotificationCoordinator {
     }
 
     public var preferences = Preferences()
+
+    /// Called with the session of an alert the user clicked.
+    public var onOpen: ((SessionID) -> Void)?
 
     private let center = UNUserNotificationCenter.current()
     // The notification center keeps its delegate weakly. Retain it for the
@@ -59,6 +65,7 @@ public final class NotificationCoordinator {
     public init(suppression: NotificationSuppressing? = nil) {
         self.suppression = suppression
         center.delegate = presentationDelegate
+        presentationDelegate.onOpen = { [weak self] in self?.onOpen?($0) }
     }
 
     // MARK: - Authorization
@@ -202,6 +209,7 @@ public final class NotificationCoordinator {
     private func shouldDeliver(_ transition: Transition, session: AgentSession, now: Date) -> Bool {
         guard preferences.notificationsEnabled else { return false }
         guard !preferences.isMuted(at: now) else { return false }
+        if transition.to == .free, !preferences.announceFinished { return false }
 
         // Never interrupt someone who is already watching the session that
         // changed. Checked per tab rather than per app: being in a *different*
@@ -280,6 +288,27 @@ public final class NotificationCoordinator {
                 tone: .attention
             )
 
+        case .waitingForInput where session.turnOutcome == .needsYou:
+            return Content(
+                title: "\(agent) needs you in \(project)",
+                body: session.announcement("It can’t go on until you answer."),
+                tone: .attention
+            )
+
+        case .waitingForInput where session.turnOutcome == .stalled:
+            return Content(
+                title: "\(agent) stopped partway in \(project)",
+                body: session.announcement("It said it would carry on, but nothing is running."),
+                tone: .attention
+            )
+
+        case .waitingForInput where session.turnOutcome == .unread:
+            return Content(
+                title: "\(agent) stopped in \(project)",
+                body: session.announcement("Couldn’t tell whether it needs you."),
+                tone: .attention
+            )
+
         case .waitingForInput:
             return Content(
                 title: "\(agent) is waiting for you in \(project)",
@@ -314,8 +343,22 @@ public final class NotificationCoordinator {
 
 /// macOS otherwise silences banners while CodeStatus itself is active. The
 /// session focus and mute preferences have already been checked before posting.
+@MainActor
 final class NotificationPresentationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    func userNotificationCenter(
+    var onOpen: ((SessionID) -> Void)?
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let id = response.notification.request.content.userInfo["sessionID"] as? String
+        guard let id, response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+        await opened(SessionID(id))
+    }
+
+    private func opened(_ id: SessionID) { onOpen?(id) }
+
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
@@ -339,6 +382,11 @@ public struct FrontmostSessionSuppressor: NotificationSuppressing {
         guard let bundleID = session.hostApplication.bundleIdentifier,
               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID
         else { return false }
+
+        // Editor sessions are tabs we cannot tell apart. With several open,
+        // "VS Code is in front" says nothing about which one is being read, and
+        // staying quiet would silence every alert for someone working in it.
+        if session.hostApplication == .vsCode { return false }
 
         // Host app is frontmost. If we can resolve the selected tab, require an
         // exact match; otherwise fall back to "the app is focused".

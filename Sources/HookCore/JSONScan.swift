@@ -244,3 +244,93 @@ public struct JSONScanner {
         return true
     }
 }
+
+// MARK: - The end of a turn
+
+/// What a finished turn left behind: how the agent signed off, and how much it
+/// still has running.
+///
+/// The one place conversation text is read at all. It exists because "the turn
+/// ended" is not the question anybody is asking: a session that finished the job
+/// and a session that is stuck until someone says yes both send the same `Stop`.
+/// The difference is only ever in the words.
+///
+/// Kept apart from ``allowedKeys`` on purpose. Everything on that list is
+/// metadata and may be written to disk; this is content, so it is a separate
+/// type that has to be asked for, travels only over the local socket, and is
+/// never spooled.
+public struct TurnEnd: Equatable {
+    /// The last ``maxTailBytes`` of the agent's final message.
+    public var tail: [UInt8] = []
+    /// Background jobs in flight plus scheduled wake-ups: the things that can
+    /// restart this session without anybody typing.
+    public var pendingWork = 0
+
+    public static let maxTailBytes = 4000
+}
+
+extension JSONScanner {
+    /// Reads the end of a turn out of a `Stop` payload.
+    public static func turnEnd(in payload: [UInt8]) -> TurnEnd {
+        var scanner = JSONScanner(payload)
+        var end = TurnEnd()
+        scanner.skipWhitespace()
+        guard !scanner.isAtEnd, scanner.current == UInt8(ascii: "{") else { return end }
+        scanner.index += 1
+
+        while !scanner.isAtEnd {
+            scanner.skipWhitespace()
+            guard !scanner.isAtEnd, scanner.current != UInt8(ascii: "}") else { break }
+            if scanner.current == UInt8(ascii: ",") { scanner.index += 1; continue }
+            guard let key = scanner.readString() else { break }
+            scanner.skipWhitespace()
+            guard !scanner.isAtEnd, scanner.current == UInt8(ascii: ":") else { break }
+            scanner.index += 1
+
+            if scanner.matches(key, "last_assistant_message") {
+                scanner.skipWhitespace()
+                guard !scanner.isAtEnd else { break }
+                if scanner.current == UInt8(ascii: "\""), let text = scanner.readString() {
+                    end.tail = lastCharacters(of: text, limit: TurnEnd.maxTailBytes)
+                } else {
+                    scanner.skipValue()
+                }
+            } else if scanner.matches(key, "background_tasks")
+                        || scanner.matches(key, "session_crons") {
+                end.pendingWork += scanner.countElements()
+            } else {
+                scanner.skipValue()
+            }
+        }
+        return end
+    }
+
+    /// Counts the elements of an array without keeping any of them: a background
+    /// task's entry carries its command line, which is nobody's business here.
+    private mutating func countElements() -> Int {
+        skipWhitespace()
+        guard !isAtEnd, current == UInt8(ascii: "[") else { skipValue(); return 0 }
+        index += 1
+        var count = 0
+        while !isAtEnd {
+            skipWhitespace()
+            guard !isAtEnd else { break }
+            if current == UInt8(ascii: "]") { index += 1; break }
+            if current == UInt8(ascii: ",") { index += 1; continue }
+            let before = index
+            skipValue()
+            // Malformed input must not be able to hold the agent's hook in a loop.
+            guard index > before else { break }
+            count += 1
+        }
+        return count
+    }
+
+    /// The end of a UTF-8 string, cut between characters rather than through one.
+    private static func lastCharacters(of text: [UInt8], limit: Int) -> [UInt8] {
+        guard text.count > limit else { return text }
+        var start = text.count - limit
+        while start < text.count, text[start] & 0xC0 == 0x80 { start += 1 }
+        return Array(text[start...])
+    }
+}

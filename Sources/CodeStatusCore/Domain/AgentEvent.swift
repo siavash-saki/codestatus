@@ -45,6 +45,10 @@ public enum HookEventKind: String, Codable, Sendable {
     case subagentStop = "SubagentStop"
     case sessionEnd = "SessionEnd"
 
+    /// Synthesised locally once a finished turn has been read. Carries
+    /// ``AgentEvent/verdict``; meaningless without it.
+    case turnVerdict = "__turnVerdict"
+
     /// Synthesised locally when the process disappears without a `SessionEnd`.
     case processExited = "__processExited"
 }
@@ -87,9 +91,11 @@ public let toolsThatAskTheUser: Set<String> = ["AskUserQuestion", "ExitPlanMode"
 
 /// A single piece of evidence about a session, already stripped of content.
 ///
-/// Everything here is metadata. No prompt, response, tool input, tool output,
-/// or file content ever reaches this type — the hook's scanner drops those
-/// keys before they cross the socket.
+/// Everything here is metadata, with one exception: ``turnTail``, the end of the
+/// agent's last message, present only on a `Stop` and only while the user has
+/// turn sorting switched on. It is read once to produce a ``TurnVerdict`` and is
+/// never stored, logged, or shown. No prompt, tool input, tool output, or file
+/// content ever reaches this type.
 public struct AgentEvent: Sendable, Equatable {
     /// Idempotency key. Repeated delivery of the same id is ignored.
     public let id: EventID
@@ -122,6 +128,16 @@ public struct AgentEvent: Sendable, Equatable {
     public let termProgram: String?
     public let termSessionID: String?
 
+    // The end of a turn
+    /// How the agent signed off. Content, not metadata; see the type's note.
+    public let turnTail: String?
+    /// Background jobs and scheduled wake-ups still in flight at a `Stop`.
+    public let pendingWork: Int
+    /// On ``HookEventKind/turnVerdict``: what the turn turned out to be.
+    public let verdict: TurnVerdict?
+    /// On ``HookEventKind/turnVerdict``: the `Stop` it is about.
+    public let verdictFor: EventID?
+
     public init(
         id: EventID,
         provider: AgentProvider,
@@ -142,7 +158,11 @@ public struct AgentEvent: Sendable, Equatable {
         pid: pid_t? = nil,
         processStartTime: UInt64? = nil,
         termProgram: String? = nil,
-        termSessionID: String? = nil
+        termSessionID: String? = nil,
+        turnTail: String? = nil,
+        pendingWork: Int = 0,
+        verdict: TurnVerdict? = nil,
+        verdictFor: EventID? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -164,6 +184,10 @@ public struct AgentEvent: Sendable, Equatable {
         self.processStartTime = processStartTime
         self.termProgram = termProgram
         self.termSessionID = termSessionID
+        self.turnTail = turnTail
+        self.pendingWork = pendingWork
+        self.verdict = verdict
+        self.verdictFor = verdictFor
     }
 }
 
@@ -236,7 +260,7 @@ public extension AgentEvent {
         // The batch closes after every tool in it has settled, so it outranks
         // the individual results it summarises.
         case .postToolBatch: return 6
-        case .stop, .stopFailure: return 8
+        case .stop, .stopFailure, .turnVerdict: return 8
         case .sessionEnd, .processExited: return 9
         }
     }

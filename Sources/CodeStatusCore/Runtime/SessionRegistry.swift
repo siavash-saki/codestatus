@@ -261,6 +261,11 @@ public struct SessionRegistry: Sendable {
     public mutating func markAllReconnecting(now: Date) {
         for (id, var session) in sessions where session.state.isActive {
             guard session.state != .reconnecting else { continue }
+            // A turn that ended and was read cannot change behind our back: only
+            // a new prompt moves it, and that arrives as an event. Forgetting it
+            // on every wake would hide exactly the sessions waiting for the user.
+            if let outcome = session.turnOutcome, outcome != .background,
+               session.state == outcome.state { continue }
             session.previousState = session.state
             session.state = .reconnecting
             session.stateConfidence = .low

@@ -48,6 +48,8 @@ if [[ "${1:-}" == "--sign" ]]; then
 fi
 
 TRIPLES=(arm64-apple-macosx14.0 x86_64-apple-macosx14.0)
+# For a build meant only for the Mac it is made on, which takes half the time.
+[[ -n "${NATIVE_ONLY:-}" ]] && TRIPLES=("$(uname -m)-apple-macosx14.0")
 STAGE="dist/universal"
 
 # Built per-triple and lipo'd together rather than with `swift build --arch`.

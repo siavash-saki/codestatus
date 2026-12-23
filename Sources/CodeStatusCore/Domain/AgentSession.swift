@@ -223,6 +223,16 @@ public struct AgentSession: Identifiable, Sendable, Codable, Equatable {
     /// would answer that question with a number that is partly guesswork.
     public var hasHookEvidence: Bool = false
 
+    /// What the last finished turn turned out to be; nil while a turn runs.
+    public var turnOutcome: TurnOutcome?
+
+    /// The `Stop` whose verdict is still being worked out.
+    ///
+    /// Anything that moves the session on clears it, which is what stops a slow
+    /// verdict about the last turn from landing on the next one. Not persisted:
+    /// the request it refers to does not survive a restart either.
+    public var pendingVerdict: EventID?
+
     /// Ordering guard; not part of the user-visible model.
     public var clock: LogicalClock
 
@@ -247,6 +257,7 @@ public struct AgentSession: Identifiable, Sendable, Codable, Equatable {
         case hostApplication, hostBundleIdentifier
         case sourceAdapter, capabilities, controlTarget, lastError
         case hasHookEvidence
+        case turnOutcome
         case clock
     }
 

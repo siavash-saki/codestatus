@@ -42,10 +42,13 @@ public struct EventEnvelope {
 ///
 /// `fields` must come from ``JSONScanner/scan()``, which only ever yields
 /// allowlisted keys. Nothing here re-reads the original payload, so there is no
-/// path by which prompt or tool content could reach the output.
+/// path by which prompt or tool content could reach the output. The single
+/// exception is `turnEnd`, which the caller passes only when it is writing to the
+/// local socket and never when it is writing to disk.
 public func buildEventLine(
     envelope: EventEnvelope,
-    fields: [(key: [UInt8], value: ScannedValue)]
+    fields: [(key: [UInt8], value: ScannedValue)],
+    turnEnd: TurnEnd? = nil
 ) -> [UInt8] {
     var out: [UInt8] = []
     out.reserveCapacity(512)
@@ -99,6 +102,15 @@ public func buildEventLine(
         case .number, .boolean: out.append(contentsOf: value.bytes)
         case .null: out.append(contentsOf: bytes(of: "null"))
         }
+    }
+
+    if let turnEnd {
+        if !turnEnd.tail.isEmpty {
+            appendKey("turn_tail", into: &out)
+            appendJSONString(turnEnd.tail, to: &out)
+        }
+        appendKey("pending_work", into: &out)
+        appendInt(turnEnd.pendingWork, to: &out)
     }
 
     out.append(UInt8(ascii: "}"))

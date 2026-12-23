@@ -49,7 +49,7 @@ final class UpdateCoordinator {
     var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Key.enabled)
-            if isEnabled { scheduleTimer() } else { timer?.invalidate(); timer = nil }
+            if !isEnabled { stop() }
         }
     }
 
@@ -73,32 +73,11 @@ final class UpdateCoordinator {
 
     // MARK: - Lifecycle
 
+    /// This fork never updates itself. The releases it would find are the
+    /// original project's, without anything this copy was built for, and letting
+    /// a program replace itself from the internet is a trust nobody has to give.
     func start() {
-        guard isEnabled else { return }
-        if let why = installer.immovability() {
-            // Not a failure to retry: it is a fact about where the app lives,
-            // and it will not change until the user moves it.
-            state = .unavailable(why.description)
-            logger.notice("updates disabled: \(why.description, privacy: .public)")
-            return
-        }
-        guard let team = try? BundleSignature.runningTeamIdentifier() else {
-            // A local `--sign` build is ad-hoc and has no team, so it can never
-            // verify a release against itself. Refusing here is the point: a
-            // development build must not replace itself from the internet.
-            state = .unavailable("this build is not Developer ID signed")
-            logger.notice("updates disabled: no Developer ID team on the running build")
-            return
-        }
-        logger.info("updates enabled for team \(team, privacy: .public)")
-        scheduleTimer()
-        // A launch is a known-quiet moment, but not instantly: the daemon is
-        // still discovering sessions, so "nothing is running" is not yet true.
-        Timer.scheduledTimer(
-            withTimeInterval: UpdatePolicy.checkDelayAfterLaunch, repeats: false
-        ) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
+        logger.info("self-updating is off in this fork")
     }
 
     private func scheduleTimer() {

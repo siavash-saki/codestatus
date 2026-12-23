@@ -20,11 +20,19 @@ final class SettingsModel {
         static let keepAwakeEngagement = "co.codestatus.keepAwakeEngagement"
         static let keepAwakeBatteryFloor = "co.codestatus.keepAwakeBatteryFloor"
         static let usageEnabled = "co.codestatus.usageEnabled"
+        static let sortTurns = "co.codestatus.sortTurns"
+        static let announceFinished = "co.codestatus.announceFinished"
     }
 
     var soundEnabled: Bool { didSet { persist() } }
     var notificationsEnabled: Bool { didSet { persist() } }
     var onlyWhenUnfocused: Bool { didSet { persist() } }
+    var announceFinished: Bool { didSet { persist() } }
+
+    /// Whether Claude reads the end of each finished turn to say if it needs the
+    /// user. The only feature that sends conversation text anywhere, so it has a
+    /// switch, and the switch works at the hook; see `RuntimePaths.sortTurnsFlag`.
+    var sortTurns: Bool { didSet { persist() } }
     var launchAtLogin: Bool
 
     /// Off by default. It changes how the machine behaves rather than how the app
@@ -54,6 +62,8 @@ final class SettingsModel {
             Key.keepAwakeEnabled: false,
             Key.keepAwakeBatteryFloor: WakeLockPolicy.defaultBatteryFloor,
             Key.usageEnabled: true,
+            Key.sortTurns: true,
+            Key.announceFinished: false,
         ])
         soundEnabled = defaults.bool(forKey: Key.soundEnabled)
         notificationsEnabled = defaults.bool(forKey: Key.notificationsEnabled)
@@ -64,6 +74,8 @@ final class SettingsModel {
         ) ?? .whileAgentsWork
         keepAwakeBatteryFloor = defaults.integer(forKey: Key.keepAwakeBatteryFloor)
         usageEnabled = defaults.bool(forKey: Key.usageEnabled)
+        sortTurns = defaults.bool(forKey: Key.sortTurns)
+        announceFinished = defaults.bool(forKey: Key.announceFinished)
         launchAtLogin = LoginItem.isEnabled
     }
 
@@ -76,6 +88,8 @@ final class SettingsModel {
         defaults.set(keepAwakeEngagement.rawValue, forKey: Key.keepAwakeEngagement)
         defaults.set(keepAwakeBatteryFloor, forKey: Key.keepAwakeBatteryFloor)
         defaults.set(usageEnabled, forKey: Key.usageEnabled)
+        defaults.set(sortTurns, forKey: Key.sortTurns)
+        defaults.set(announceFinished, forKey: Key.announceFinished)
         onChange?()
     }
 
@@ -97,6 +111,7 @@ final class SettingsModel {
         preferences.soundEnabled = soundEnabled
         preferences.notificationsEnabled = notificationsEnabled
         preferences.onlyWhenHostUnfocused = onlyWhenUnfocused
+        preferences.announceFinished = announceFinished
         preferences.mutedUntil = mutedUntil
         return preferences
     }
@@ -117,7 +132,9 @@ struct SettingsView: View {
                 Toggle("Play a sound", isOn: $model.soundEnabled)
                 Toggle("Show notifications", isOn: $model.notificationsEnabled)
                 Toggle("Only when the app is not in front", isOn: $model.onlyWhenUnfocused)
-                    .help("Stays quiet while you are already looking at the session that changed.")
+                    .help("Stays quiet while you are already looking at the session that changed. "
+                        + "Chats in VS Code always alert, because their tabs can’t be told apart.")
+                Toggle("Also when a session simply finishes", isOn: $model.announceFinished)
 
                 if let mutedUntil = model.mutedUntil, mutedUntil > Date() {
                     HStack {
@@ -134,6 +151,15 @@ struct SettingsView: View {
                         Button("2 hours") { model.mute(for: 2 * 3600) }
                     }
                 }
+            }
+
+            Section("Finished turns") {
+                Toggle("Tell “needs you” from “finished”", isOn: $model.sortTurns)
+                Text("When Claude Code stops, Claude Haiku reads the end of its last message "
+                    + "to see whether it is stuck without you. This uses your own Claude "
+                    + "account and a little of its quota. Nothing is stored.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // Named for the machine rather than for the agents, because what it

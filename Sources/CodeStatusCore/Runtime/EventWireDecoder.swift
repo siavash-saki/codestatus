@@ -82,7 +82,9 @@ public enum EventWireDecoder {
             cwd: nonEmpty(object["cwd"]),
             pid: pid,
             termProgram: nonEmpty(object["term_program"]),
-            termSessionID: nonEmpty(object["term_session_id"])
+            termSessionID: nonEmpty(object["term_session_id"]),
+            turnTail: kind == .stop ? nonEmpty(object["turn_tail"]) : nil,
+            pendingWork: max(0, object["pending_work"] as? Int ?? 0)
         )
     }
 

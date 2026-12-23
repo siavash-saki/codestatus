@@ -102,8 +102,14 @@ public enum StateReducer {
             }
 
         case .stop:
-            // The *turn* finished. The session stays open and countable.
-            return .free
+            // The *turn* finished. The session stays open and countable. When we
+            // have the agent's closing words, what that means is still being
+            // worked out, and saying "free" for two seconds before saying
+            // "needs you" would announce the wrong thing first.
+            return event.turnTail == nil ? .free : .busy
+
+        case .turnVerdict:
+            return event.verdict.map { TurnOutcome(verdict: $0, pendingWork: event.pendingWork).state }
 
         case .stopFailure:
             return .failed
@@ -158,6 +164,19 @@ public enum StateReducer {
             return Reduction(session: session, outcome: .ignoredUnmapped)
         }
 
+        // A verdict is only about the turn it was asked for. If anything has
+        // happened since, the user or the agent has already moved on.
+        if event.kind == .turnVerdict, session.pendingVerdict != event.verdictFor {
+            return Reduction(session: session, outcome: .ignoredOutOfOrder)
+        }
+
+        // A reminder that nobody has typed says nothing about a session that is
+        // waiting for its own background work, or whose turn is still being read.
+        if event.kind == .notification, event.notificationType == .idlePrompt,
+           session.pendingVerdict != nil || session.turnOutcome == .background {
+            target = session.state
+        }
+
         // An idle reminder after Stop describes the prompt we already know is
         // free. Turning it into a reply request announces the same completion
         // twice and claims a question is blocking work when none is running.
@@ -176,6 +195,7 @@ public enum StateReducer {
         updated.stateConfidence = confidence(for: event)
         if event.source == .hook { updated.hasHookEvidence = true }
         applyEnrichment(from: event, to: &updated)
+        applyTurnEnd(of: event, to: &updated)
 
         guard target != session.state else {
             return Reduction(session: updated, outcome: .refreshed)
@@ -198,6 +218,26 @@ public enum StateReducer {
             reason: reason(for: event)
         )
         return Reduction(session: updated, outcome: .stateChanged(transition))
+    }
+
+    /// Keeps track of how the last turn ended.
+    private static func applyTurnEnd(of event: AgentEvent, to session: inout AgentSession) {
+        switch event.kind {
+        case .stop:
+            session.turnOutcome = nil
+            session.pendingVerdict = event.turnTail == nil ? nil : event.id
+        case .turnVerdict:
+            session.pendingVerdict = nil
+            session.turnOutcome = event.verdict.map {
+                TurnOutcome(verdict: $0, pendingWork: event.pendingWork)
+            }
+        case .notification, .subagentStop:
+            // Neither starts nor ends a turn of this session.
+            break
+        default:
+            session.turnOutcome = nil
+            session.pendingVerdict = nil
+        }
     }
 
     /// Copies metadata an event carries onto the session, without ever

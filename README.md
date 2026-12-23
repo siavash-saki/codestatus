@@ -22,6 +22,34 @@ macOS 14 or later · Windows 10 or later · Linux · MIT · no account, no serve
 
 ---
 
+## About this fork
+
+This is a fork of [henriquegpb/codestatus](https://github.com/henriquegpb/codestatus), which did
+all the hard parts. For the macOS app, it differs in these ways:
+
+- **"Finished" and "needs you" are told apart.** The original marks every finished turn as free.
+  Here, when Claude Code stops, Claude Haiku reads the end of its last message and the session
+  becomes *Needs you*, *Finished*, *Finished, offers more*, or *Background work*. If that cannot
+  be worked out, the session says so and asks for a look instead of claiming to be finished.
+- **An alert means somebody is stuck.** A session that simply finished stays quiet unless you
+  switch that alert on in Settings.
+- **Clicking opens the exact chat** for Claude Code sessions in the VS Code extension, from the
+  list and from an alert.
+- **Waking the Mac keeps the list.** Sessions waiting for you stay marked as waiting.
+- **It never updates itself** and does not take over Claude Code's status line.
+
+**What this changes about privacy.** To sort a turn, the hook passes the last 4,000 bytes of the
+agent's final message to the app over a local socket, and the app asks Claude through the `claude`
+program on your Mac, signed in as you. That text is never written to disk by CodeStatus and goes
+nowhere else. Settings › Finished turns switches it off, and then the hook does not read it at
+all. Where the text below says that no conversation text is read, that is the original's promise.
+
+Build it for your own Mac (needs only Apple's command line tools):
+
+```sh
+NATIVE_ONLY=1 VERSION=0.7.0 scripts/build-app.sh --sign   # makes dist/CodeStatus.app
+```
+
 ## What it is
 
 You run Claude Code in one terminal, Codex in another, maybe a third in VS Code. Then you spend

@@ -132,6 +132,21 @@ public extension AgentState {
     }
 }
 
+public extension AgentSession {
+    /// What the row says. A finished turn has more to tell than its state does.
+    var statusLabel: String {
+        switch turnOutcome {
+        case .needsYou: return "Needs you"
+        case .stalled: return "Stopped partway"
+        case .unread: return "Stopped, couldn’t check"
+        case .finished: return "Finished"
+        case .suggestion: return "Finished, offers more"
+        case .background: return "Background work"
+        case nil: return state.label
+        }
+    }
+}
+
 public extension StateBucket {
     var tint: Color {
         switch self {

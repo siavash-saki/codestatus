@@ -164,6 +164,10 @@ func runChainedStatusLine(command: String, payload: [UInt8]) {
     waitpid(pid, &status, 0)
 }
 
+func isStop(_ fields: [(key: [UInt8], value: ScannedValue)]) -> Bool {
+    fields.contains { $0.key == Array("hook_event_name".utf8) && $0.value.bytes == Array("Stop".utf8) }
+}
+
 // MARK: - Dispatch
 
 /// The value of `--chain`, if the installer wrapped an existing status line.
@@ -180,6 +184,16 @@ if CommandLine.arguments.contains("--status-line") {
     runStatusLineMode(chain: argumentValue("--chain"))
 }
 
+// MARK: - Our own agent
+
+// CodeStatus asks Claude to sort finished turns. That Claude must never report
+// back here: its own `Stop` would be sorted by another one, forever. It is also
+// started without the user's settings, so this is the second lock on the door.
+if environmentValue("CODESTATUS_CLASSIFIER") != nil {
+    _ = readAllDraining(0, limit: 0)
+    exit(0)
+}
+
 // MARK: - Read and reduce
 
 // Always drain stdin fully, so the agent's write to us cannot fail with EPIPE.
@@ -188,6 +202,15 @@ var payload = readAllDraining(0, limit: maxPayloadBytes)
 var scanner = JSONScanner(payload)
 let fields = scanner.scan()
 
+/// Present only for a finished Claude Code turn, and only while the app has asked
+/// for it by leaving a file in its runtime folder. Turning the feature off in
+/// Settings removes that file, and with it the only read of conversation text.
+var turnEnd: TurnEnd?
+if providerArgument() == "claudeCode", isStop(fields), let run = runtimeDirectory(),
+   fileAgeSeconds(run + "/sort-turns") != nil {
+    turnEnd = JSONScanner.turnEnd(in: payload)
+}
+
 // The payload is now reduced to allowlisted scalars. Release the original bytes,
 // overwriting first so prompt and tool content does not linger in this process's
 // memory any longer than it must.
@@ -195,17 +218,14 @@ for i in payload.indices { payload[i] = 0 }
 payload = []
 
 let clock = wallClock()
-let line = buildEventLine(
-    envelope: EventEnvelope(
-        provider: providerArgument(),
-        eventID: makeEventID(counter: 0),
-        timestampSeconds: clock.seconds,
-        timestampMicroseconds: clock.microseconds,
-        parentPID: Int(getppid()),
-        termProgram: environmentValue("TERM_PROGRAM"),
-        termSessionID: environmentValue("TERM_SESSION_ID")
-    ),
-    fields: fields
+let envelope = EventEnvelope(
+    provider: providerArgument(),
+    eventID: makeEventID(counter: 0),
+    timestampSeconds: clock.seconds,
+    timestampMicroseconds: clock.microseconds,
+    parentPID: Int(getppid()),
+    termProgram: environmentValue("TERM_PROGRAM"),
+    termSessionID: environmentValue("TERM_SESSION_ID")
 )
 
 // MARK: - Deliver
@@ -220,7 +240,7 @@ if let runDirectory = runtimeDirectory() {
         let socketPath = trimmed(pointer)
         if !socketPath.isEmpty,
            let fd = connectUnixSocket(path: socketPath, timeoutMilliseconds: socketTimeoutMilliseconds) {
-            delivered = writeAll(fd, line)
+            delivered = writeAll(fd, buildEventLine(envelope: envelope, fields: fields, turnEnd: turnEnd))
             close(fd)
         }
     }
@@ -229,7 +249,8 @@ if let runDirectory = runtimeDirectory() {
         writeToSpool(
             directory: runDirectory + "/spool",
             heartbeat: runDirectory + "/heartbeat",
-            line: line,
+            // Without the end of the turn: that is content, and this is a file.
+            line: buildEventLine(envelope: envelope, fields: fields),
             maxAgeSeconds: spoolMaxHeartbeatAgeSeconds,
             maxFiles: spoolMaxFiles
         )
