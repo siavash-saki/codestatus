@@ -37,22 +37,40 @@ actor TurnReader {
         await acquire()
         defer { release() }
 
-        try? FileManager.default.createDirectory(
-            at: workingDirectory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        let directory = workingDirectory
         let question = TurnVerdict.question(tail: tail, pendingWork: pendingWork)
-        let reply = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
-            DispatchQueue.global(qos: .utility).async {
-                done.resume(returning: Self.ask(program, question, in: directory))
-            }
-        }
+        let reply = await launch(program, [
+            "-p", "--model", "haiku",
+            "--no-session-persistence",
+            "--setting-sources", "",
+            "--tools", "",
+            "--strict-mcp-config",
+            "--system-prompt", TurnVerdict.instructions,
+        ], input: question).map { String(decoding: $0, as: UTF8.self) }
         guard let reply, let verdict = TurnVerdict(reply: reply) else {
             logger.notice("a turn could not be sorted")
             return .unread
         }
         return verdict
+    }
+
+    /// What Claude Code itself says is open right now, without our own calls.
+    func openSessions(fallback: String?) async -> [OpenSession] {
+        guard let program = locate(fallback: fallback),
+              let data = await launch(program, ["agents", "--json"], input: "") else { return [] }
+        return OpenSession.parse(data).filter { $0.folder != workingDirectory.path }
+    }
+
+    private func launch(_ program: String, _ arguments: [String], input: String) async -> Data? {
+        try? FileManager.default.createDirectory(
+            at: workingDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let directory = workingDirectory
+        return await withCheckedContinuation { (done: CheckedContinuation<Data?, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                done.resume(returning: Self.run(program, arguments, input: input, in: directory))
+            }
+        }
     }
 
     private func locate(fallback: String?) -> String? {
@@ -71,7 +89,9 @@ actor TurnReader {
         if waiting.isEmpty { available += 1 } else { waiting.removeFirst().resume() }
     }
 
-    private static func ask(_ program: String, _ question: String, in directory: URL) -> String? {
+    private static func run(
+        _ program: String, _ arguments: [String], input text: String, in directory: URL
+    ) -> Data? {
         let inherited = ProcessInfo.processInfo.environment
         var environment = [
             "HOME": inherited["HOME"] ?? NSHomeDirectory(),
@@ -86,14 +106,7 @@ actor TurnReader {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: program)
-        process.arguments = [
-            "-p", "--model", "haiku",
-            "--no-session-persistence",
-            "--setting-sources", "",
-            "--tools", "",
-            "--strict-mcp-config",
-            "--system-prompt", TurnVerdict.instructions,
-        ]
+        process.arguments = arguments
         process.environment = environment
         process.currentDirectoryURL = directory
         let input = Pipe(), output = Pipe()
@@ -108,12 +121,12 @@ actor TurnReader {
         let watchdog = DispatchWorkItem { kill(pid, SIGTERM) }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
         // Far smaller than a pipe's buffer, so this cannot block.
-        try? input.fileHandleForWriting.write(contentsOf: Data(question.utf8))
+        try? input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
         try? input.fileHandleForWriting.close()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         watchdog.cancel()
         guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        return data
     }
 }

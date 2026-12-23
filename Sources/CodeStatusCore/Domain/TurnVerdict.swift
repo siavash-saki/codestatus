@@ -24,6 +24,10 @@ public enum TurnVerdict: String, Codable, Sendable, CaseIterable {
         self = named[0]
     }
 
+    /// How much of a transcript's last message is worth sending, matching what
+    /// the hook passes on.
+    public static let maxTailCharacters = 4000
+
     /// What the model is asked. The message travels as data inside a block.
     public static let instructions = """
         You are shown the end of the last message a coding agent sent before it stopped. \

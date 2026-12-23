@@ -235,6 +235,47 @@ public struct SessionRegistry: Sendable {
         return .sessionAdded(id)
     }
 
+    /// Whether Claude Code's own list knows something about this session we do not.
+    public func lacksState(_ id: SessionID) -> Bool {
+        sessions[id].map { $0.state == .reconnecting } ?? true
+    }
+
+    /// Fills in a session from Claude Code's own list of what is open.
+    ///
+    /// Never overrides a session the hooks have spoken for: they are newer. And
+    /// never a transition, so catching up on a dozen old sessions at launch does
+    /// not arrive as a dozen alerts.
+    public mutating func fillIn(
+        _ open: OpenSession, outcome: TurnOutcome?, since: Date
+    ) -> [RegistryEvent] {
+        let id = SessionID.provider(.claudeCode, open.id)
+        guard lacksState(id) else { return [] }
+
+        let isNew = sessions[id] == nil
+        var session = sessions[id] ?? AgentSession(
+            id: id, provider: .claudeCode, now: since, sourceAdapter: "claudeCodeList"
+        )
+        session.providerSessionID = open.id
+        session.pid = open.pid
+        session.cwd = session.cwd ?? open.folder
+        session.sessionTitle = session.sessionTitle ?? open.name
+        session.capabilities.formUnion([.canOpen, .canIdentifyExactConversation])
+        // The agent itself reported it, which is what the counters ask for.
+        session.hasHookEvidence = true
+        session.stateConfidence = .medium
+        session.stateChangedAt = since
+        switch open.status {
+        case .busy: session.state = .busy
+        case .needsApproval: session.state = .waitingForApproval
+        case .needsAnswer: session.state = .waitingForInput
+        case .idle:
+            session.turnOutcome = outcome
+            session.state = outcome?.state ?? .free
+        }
+        sessions[id] = session
+        return [isNew ? .sessionAdded(id) : .sessionRefreshed(id)]
+    }
+
     /// Enrich the live process incarnation before ending conflicting old ones.
     /// Otherwise an old exit could also match a newly learned session whose
     /// process start time has not yet been filled in.

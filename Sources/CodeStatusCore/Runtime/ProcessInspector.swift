@@ -447,6 +447,19 @@ public struct ProcessInspector: Sendable {
         AgentIdentification.namesAServiceSubcommand(identificationArguments(of: pid, limit: 12))
     }
 
+    /// How many commands Claude Code has running in the background.
+    ///
+    /// It starts each in the user's own shell, as a direct child, while its MCP
+    /// servers come up through plain `sh`. Only a hook knows the full answer, with
+    /// subagents included; this is for sessions that have not sent one yet.
+    public func backgroundCommands(of pid: pid_t) -> Int {
+        Self.backgroundCommands(of: pid, in: snapshotAll())
+    }
+
+    static func backgroundCommands(of pid: pid_t, in all: [ProcessSnapshot]) -> Int {
+        all.count { $0.parentPID == pid && ["zsh", "bash", "fish"].contains($0.name) }
+    }
+
     /// Every agent process running right now.
     ///
     /// Discovery only. Adopting a session from this reports it as

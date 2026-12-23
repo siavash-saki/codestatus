@@ -80,6 +80,7 @@ final class SessionDaemon {
     private var ticksSinceReap = 0
 
     private lazy var turnReader = TurnReader(paths: paths)
+    private var catchUpTask: Task<Void, Never>?
 
     /// Reads the names the agents give their own sessions. Lazy because it
     /// needs `paths`, which is not available until `init` has run.
@@ -268,6 +269,47 @@ final class SessionDaemon {
         }
     }
 
+    /// Learns about sessions that were already open and have nothing new to say.
+    ///
+    /// Waits a moment first, so the many processes found at launch cost one look,
+    /// and a session that is just starting gets to introduce itself by hook.
+    private func catchUp() {
+        catchUpTask?.cancel()
+        catchUpTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self else { return }
+            let program = registry.unreported.first { $0.provider == .claudeCode }?.pid
+                .flatMap { ProcessInspector().snapshot(pid: $0)?.executablePath }
+            for open in await turnReader.openSessions(fallback: program) {
+                let id = SessionID.provider(.claudeCode, open.id)
+                guard registry.lacksState(id), !dismissed.contains(id) else { continue }
+                // Each on its own, so one slow answer does not hold up the rest.
+                Task { [weak self] in await self?.fillIn(open) }
+            }
+        }
+    }
+
+    private func fillIn(_ open: OpenSession) async {
+        let home = paths.home
+        let last = await Task.detached { LastTurn.read(sessionID: open.id, home: home) }.value
+        // Open, idle, and never typed in: an empty chat tab, not a session.
+        if last == nil, open.status == .idle { return }
+
+        var outcome: TurnOutcome?
+        if open.status == .idle, let text = last?.text,
+           FileManager.default.fileExists(atPath: paths.sortTurnsFlag.path) {
+            let running = ProcessInspector().backgroundCommands(of: open.pid)
+            let verdict = await turnReader.read(
+                tail: String(text.suffix(TurnVerdict.maxTailCharacters)), pendingWork: running, fallback: nil
+            )
+            outcome = TurnOutcome(verdict: verdict, pendingWork: running)
+            // "Nothing is running" is more than we can know here: a subagent
+            // leaves no trace from outside. Ask for a look without the claim.
+            if outcome == .stalled { outcome = .unread }
+        }
+        handle(registry.fillIn(open, outcome: outcome, since: last?.at ?? Date()))
+    }
+
     /// Notes that a provider's hooks are demonstrably running.
     ///
     /// The write is skipped on all but the first event and the occasional
@@ -380,6 +422,7 @@ final class SessionDaemon {
         ) else { return }
         handle([added])
         enrich(pid: process.pid)
+        if process.provider == .claudeCode { catchUp() }
     }
 
     private func handle(_ results: [RegistryEvent]) {
@@ -524,6 +567,7 @@ final class SessionDaemon {
                 for session in registry.all where session.state.isActive {
                     watchForExit(session)
                 }
+                catchUp()
             }
         }
         publish()
@@ -656,6 +700,7 @@ final class SessionDaemon {
         // a `stat` per session.
         _ = refreshTitles()
         processWatcher?.resync()
+        catchUp()
         publish()
     }
 

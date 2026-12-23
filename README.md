@@ -35,13 +35,15 @@ all the hard parts. For the macOS app, it differs in these ways:
   switch that alert on in Settings.
 - **Clicking opens the exact chat** for Claude Code sessions in the VS Code extension, from the
   list and from an alert.
+- **Sessions that were already open are listed too**, not only those that do something new.
 - **Waking the Mac keeps the list.** Sessions waiting for you stay marked as waiting.
 - **It never updates itself** and does not take over Claude Code's status line.
 
 **What this changes about privacy.** To sort a turn, the hook passes the last 4,000 bytes of the
 agent's final message to the app over a local socket, and the app asks Claude through the `claude`
 program on your Mac, signed in as you. That text is never written to disk by CodeStatus and goes
-nowhere else. Settings › Finished turns switches it off, and then the hook does not read it at
+nowhere else. For sessions that were already open when the app starts, it reads that last message
+from their transcript instead. Settings › Finished turns switches it off, and then the hook does not read it at
 all. Where the text below says that no conversation text is read, that is the original's promise.
 
 Build it for your own Mac (needs only Apple's command line tools):
